@@ -8,7 +8,10 @@ import (
 
 // Inventory failures the caller is expected to tell apart.
 //
-
+// These are declared here, once, at package level. A sentinel is only useful if
+// every failure of that kind carries the same one: errors.Is compares identity,
+// not wording, so a sentinel built inside the function that returns it is a
+// different value on every call and can never be recognised from outside.
 var (
 	// ErrInsufficientStock means the cabin is known but does not have enough of
 	// the part left. The caller answers this as a bad request.
@@ -66,7 +69,11 @@ func (p *PartsInventory) Available(cabin, part string) int {
 // Lock reserves the requested parts for a cabin. It is the first phase of the
 // two-phase parts commitment.
 //
-
+// The two ways it can refuse are told apart by the sentinel it wraps:
+// ErrUnknownCabin when nothing has ever been registered for the cabin, and
+// ErrInsufficientStock when the cabin is known but short. Both sentinels live at
+// package level and are wrapped with %w, so the caller can recognise which
+// refusal it is holding and answer accordingly.
 func (p *PartsInventory) Lock(cabin string, parts map[string]int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -84,7 +91,7 @@ func (p *PartsInventory) Lock(cabin string, parts map[string]int) error {
 			locked = p.locked[cabin][part]
 		}
 		if total-locked < qty {
-			return shortStock(cabin, part, qty, total-locked)
+			return fmt.Errorf("%w: cabin=%s part=%s need=%d available=%d", ErrInsufficientStock, cabin, part, qty, total-locked)
 		}
 	}
 	// Apply locks.
@@ -98,12 +105,6 @@ func (p *PartsInventory) Lock(cabin string, parts map[string]int) error {
 		p.locked[cabin][part] += qty
 	}
 	return nil
-}
-
-// shortStock builds the refusal for a cabin that is known but short of a part.
-func shortStock(cabin, part string, need, available int) error {
-	return fmt.Errorf("%w: cabin=%s part=%s need=%d available=%d",
-		errors.New("insufficient stock"), cabin, part, need, available)
 }
 
 // Confirm permanently consumes previously locked parts, decrementing both
